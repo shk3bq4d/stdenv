@@ -12,7 +12,6 @@ exec 2>&1
 
 set -x
 tmpp
-for i in ~/.ssh/c/*
 ssh-reset-all-connection-masters.sh
 waiting-for-network.sh
 echo done
