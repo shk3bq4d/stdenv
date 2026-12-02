@@ -2466,3 +2466,10 @@ jq '.[] | select(.id=="user_saml").releases|.[]|[.version, .created, .platformVe
 jq '.[] | select(.id=="files_antivirus").releases|.[]|[.version, .created, .platformVersionSpec, .download, .signatureDigest]' apps.json
 jq '.[] | select(.id=="impersonate").releases|.[]|[.version, .created, .platformVersionSpec, .download, .signatureDigest]' apps.json
 ```
+
+sudo docker exec -u www-data -it nextcloud php occ app_api:app:list
+occ app_api:daemon:list   # registered daemons, and which one (if any) is default
+occ app_api:app:list      # actual ExApps and which daemon each one uses
+occ app:disable app_api
+ExApps:
+sudo docker exec -u www-data -it nextcloud php occ app:list --output=json

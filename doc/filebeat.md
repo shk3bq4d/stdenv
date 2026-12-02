@@ -60,6 +60,7 @@ processors:
                 event.Cancel();
             }
         }
+# https://github.com/elastic/beats/blob/main/libbeat/processors/actions/docs/lowercase.asciidoc
   - script:
       id: lowercase
       lang: javascript
