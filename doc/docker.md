@@ -519,6 +519,13 @@ docker push registry.gitlab.com/gr/infra/fluent/fluentd-kubernetes-daemonset:gt2
 DinD docker ind docker
 
 docker logs --since=5m --timestamps
+docker logs --since 96h
+docker logs --since 2026-11-27T08:00:00
+docker logs --since 2026-11-27T08:00:00Z
+docker logs --since 2026-11-27T08:00:00+01:00
+docker logs --since 1795766400
+docker logs --since "$((4*24))h" <container>
+docker logs --since "$(date -d '4 days ago' --iso-8601=seconds)" <container>
 docker logs --tail=100 --timestamps
 
 docker update --restart=no your-container # edit disable onreboot https://amalgjose.com/2018/04/18/disable-auto-restart-policy-of-docker-container/
