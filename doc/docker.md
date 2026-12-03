@@ -221,6 +221,7 @@ docker inspect zabbix-web    | jq '.[0].Config.Entrypoint'
 docker inspect zabbix-web    | jq '.[0].Config.Entrypoint[2]' -r # bash -c
 docker inspect zabbix-web    | jq '.[0].Config.Labels'
 
+docker inspect zabbix-web    | jq '.[0].State.Health'
 docker inspect zabbix-web --format '{{ .State.Health.Status }}'
 
 

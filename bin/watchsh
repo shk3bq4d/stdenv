@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# ex: set filetype=sh fenc=utf-8 expandtab ts=4 sw=4 :
+##
+##Usage:  __SCRIPT__ [WATCH_OPTIONS...] [--] COMMAND...
+##wrapper around watch(1) that evaluates COMMAND with `bash -c`, so pipes,
+##redirections, && and other shell syntax get re-evaluated on every refresh
+##    WATCH_OPTIONS: leading args starting with "-" are passed to watch
+##                   (-n/--interval and -q/--equexit also consume their value)
+##    --:            optional, ends WATCH_OPTIONS explicitly
+##    COMMAND:       remaining args, joined with spaces and run by `bash -c`
+##
+##Examples:
+##    __SCRIPT__ -n 2 -d 'ps aux | grep [s]shd | wc -l'
+##    __SCRIPT__ -n1 ls -l \| tail -5
+##
+## Author: Jeff Malone, 03 Dec 2026
+##
+
+set -Eeuo pipefail
+shopt -s inherit_errexit
+umask 027
+export PATH=/usr/local/sbin:/sbin:/usr/local/bin:/bin:/usr/sbin:/usr/bin:~/bin
+export PS4='+ ${BASH_SOURCE:-}:${LINENO:-}:${FUNCNAME[0]:-}: ';
+
+function usage() { sed -r -n -e "s/__SCRIPT__/$(basename $0)/" -e '/^##/s/^..// p'   $0 ; }
+
+[[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]] && usage && exit 0
+
+[[ $# -lt 1 ]] && >&2 echo "FATAL: incorrect number of args" && usage && exit 1
+
+watch_args=()
+while [[ $# -gt 0 && $1 == -* ]]; do
+    case $1 in
+        --)
+            shift
+            break
+            ;;
+        -n|--interval|-q|--equexit)
+            # options whose value is given as a separate argument
+            [[ $# -lt 2 ]] && >&2 echo "FATAL: option $1 requires a value" && usage && exit 1
+            watch_args+=("$1" "$2")
+            shift 2
+            ;;
+        *)
+            watch_args+=("$1")
+            shift
+            ;;
+    esac
+done
+
+[[ $# -lt 1 ]] && >&2 echo "FATAL: missing COMMAND" && usage && exit 1
+
+# -x makes watch exec bash directly instead of going through `sh -c`
+exec watch "${watch_args[@]}" -x bash -c "$*"
