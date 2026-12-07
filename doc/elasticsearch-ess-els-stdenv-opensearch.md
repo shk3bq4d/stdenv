@@ -271,4 +271,5 @@ echo '{"query":{"match_all":{}},"size":100}' | curl-opensearch.sh gl-system-even
 
 ```sh
 curl http://localhost:9000/_plugins/_security/api/rolesmapping\?pretty
+keti opensearch-cluster-nodes-0 -c opensearch -- curl -u admin:admin -k https://localhost:9200/_ingest/pipeline
 ```
