@@ -590,3 +590,18 @@ sudo mkfs.exfat -n USBKEY ${drive}1
 sudo fdisk -l "$drive"
 sudo lsblk -f "$drive"
 ```
+
+# firmwares
+```
+# Show detected devices and firmware versions
+fwupdmgr get-devices
+
+# Refresh firmware metadata
+sudo fwupdmgr refresh
+
+# Show available updates
+fwupdmgr get-updates
+
+# Install all available firmware updates
+sudo fwupdmgr update
+```
