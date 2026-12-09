@@ -20,6 +20,8 @@ email.utils.parsedate_to_datetime(r.headers['Date']) # 'Wed, 23 Sep 2009 22:15:2
 date -d @1465016400 # from unix epoch timestamp
 date +%s            # to unix epoch timestamp
 date +%s -d "2004-02-29 16:21:42" # to unix epoch timestamp => 1078068102
+date +%Y%m%d | grep -qx 20261207
+date_Ymd.sh  | grep -qx 20261207
 
 date +%s -d "2004-02-29 16:21:42 UTC" # to unix epoch timestamp => 1078068102
 date +%s -d "2004-02-29 16:21:42 CET" # to unix epoch timestamp => 1078068102
