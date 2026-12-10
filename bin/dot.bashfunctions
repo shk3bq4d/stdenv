@@ -1402,7 +1402,7 @@ function ps_parent() {
 }
 
 alias klf &>/dev/null && unalias klf &>/dev/null
-klf() {
+klf2() {
     local s
     s=$(kubectl get pod "$@" -o jsonpath='{.status.phase}')
     echo "current pod phase is $s"
@@ -1412,6 +1412,36 @@ klf() {
         ;;
     esac
     kubectl logs -f "$@"
+}
+
+klf () {
+    local arg kind=""
+    # find the first non-flag arg of the form type/name
+    for arg in "$@"; do
+        case "$arg" in
+            -*) ;;
+            */*) kind=${arg%%/*}; break ;;
+        esac
+    done
+
+    case "$kind" in
+        ""|po|pod|pods)
+            # bare name → prepend "pod"; pod/name → pass as-is
+            local p=() s
+            [[ -z $kind ]] && p=(pod)
+            s=$(kubectl get "${p[@]}" "$@" -o jsonpath='{.status.phase}')
+            echo "current pod phase is $s"
+            if [[ $s == Pending ]]; then
+                kubectl wait --for=condition=Ready --timeout=5m "${p[@]}" "$@" || return 1
+            fi
+            ;;
+        deploy|deployment|deployments|sts|statefulset|statefulsets|ds|daemonset|daemonsets)
+            kubectl rollout status --timeout=5m "$@" || return 1
+            ;;
+    esac
+
+    # for anything else (job/x, rs/x, svc/x...) kubectl logs can wait by itself
+    kubectl logs -f --pod-running-timeout=5m "$@"
 }
 
 ansible-playbook-delayed-history.sh() {
