@@ -1438,9 +1438,21 @@ klf () {
         deploy|deployment|deployments|sts|statefulset|statefulsets|ds|daemonset|daemonsets)
             kubectl rollout status --timeout=5m "$@" || return 1
             ;;
+        job|jobs|job.batch)
+            # wait until a pod of the job is ready, or the job already finished
+            local s ready succeeded failed i
+            for ((i = 0; i < 150; i++)); do
+                s=$(kubectl get "$@" -o jsonpath='{.status.ready},{.status.succeeded},{.status.failed}') || return 1
+                IFS=, read -r ready succeeded failed <<<"$s"
+                echo "current job status: ready=${ready:-0} succeeded=${succeeded:-0} failed=${failed:-0}"
+                (( ${ready:-0} + ${succeeded:-0} + ${failed:-0} > 0 )) && break
+                sleep 2
+            done
+            (( i < 150 )) || { echo "timed out waiting for job pod"; return 1; }
+            ;;
     esac
 
-    # for anything else (job/x, rs/x, svc/x...) kubectl logs can wait by itself
+    # for anything else (rs/x, svc/x...) kubectl logs can wait by itself
     kubectl logs -f --pod-running-timeout=5m "$@"
 }
 
