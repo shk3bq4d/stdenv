@@ -63,6 +63,9 @@ if ! has_namespace_flag "${ARGS[@]}" &&
   kubectl get pods "${ARGS[@]}" -o json > "$TMPDIR/pods.json"
 fi
 kubectl get nodes "${KUBE_GLOBAL[@]}" -o json > "$TMPDIR/nodes.json"
+# metrics-server is optional: degrade to "-" when the api is not served
+kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes "${KUBE_GLOBAL[@]}" \
+  > "$TMPDIR/nodeusage.json" 2>/dev/null || echo '{"items":[]}' > "$TMPDIR/nodeusage.json"
 
 #cat $TMPDIR/pods.json
 #cat $TMPDIR/nodes.json
@@ -99,44 +102,72 @@ print_table() {
 }
 
 JQ_CONV='
-def cpu_to_m:
+# Parse a k8s resource.Quantity into units of 10^$exp10 (rounded up).
+# Handles decimal SI (n u m k M G T P E), binary SI (Ki..Ei) and
+# exponent notation (1e3); "1E" is exa, not an exponent.
+def qty_to(exp10):
   if . == null then 0
-  elif test("m$") then (rtrimstr("m") | tonumber)
-  else (tonumber * 1000)
+  else
+    tostring as $q
+    | ($q | capture("^(?<num>[-+]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?)(?<suf>[a-zA-Z]*)$")
+        // error("invalid quantity: \($q)")) as $p
+    | ($p.num | tonumber) as $n
+    | ({"n":-9,"u":-6,"m":-3,"":0,"k":3,"M":6,"G":9,"T":12,"P":15,"E":18}
+       | .[$p.suf]) as $dec
+    | ({"Ki":10,"Mi":20,"Gi":30,"Ti":40,"Pi":50,"Ei":60}
+       | .[$p.suf]) as $bin
+    | if $dec != null then
+        ($dec - exp10) as $s
+        | (if $s >= 0 then $n * pow(10; $s) else $n / pow(10; -$s) end)
+      elif $bin != null then
+        ($n * pow(2; $bin)) as $b
+        | (if exp10 >= 0 then $b / pow(10; exp10) else $b * pow(10; -exp10) end)
+      else error("unknown quantity suffix: \($q)")
+      end
+    | ceil
   end;
 
-def mem_to_b:
-  if . == null then 0
-  elif test("Ki$") then (rtrimstr("Ki")|tonumber)*1024
-  elif test("Mi$") then (rtrimstr("Mi")|tonumber)*1048576
-  elif test("Gi$") then (rtrimstr("Gi")|tonumber)*1073741824
-  elif test("Ti$") then (rtrimstr("Ti")|tonumber)*1099511627776
-  elif test("k$")  then (rtrimstr("k")|tonumber)*1000
-  elif test("M$")  then (rtrimstr("M")|tonumber)*1000000
-  elif test("G$")  then (rtrimstr("G")|tonumber)*1000000000
-  elif test("T$")  then (rtrimstr("T")|tonumber)*1000000000000
-  else tonumber
-  end;
+def cpu_to_m: qty_to(-3);
+def mem_to_b: qty_to(0);
+
+# approximates the STATUS column of "kubectl get pods"
+def pod_status:
+  (.status.phase // "-") as $phase
+  # a successfully completed init container is not a status
+  | ([ (.status.initContainerStatuses // [])[]
+       | .state.waiting.reason
+         // (if (.state.terminated.exitCode // 0) != 0
+             then "Init:\(.state.terminated.reason)" else empty end) ] | first) as $init
+  # likewise a sidecar that exited 0 while the pod still runs
+  | ([ (.status.containerStatuses // [])[]
+       | .state.waiting.reason
+         // (if (.state.terminated.exitCode // 0) != 0 or $phase != "Running"
+             then .state.terminated.reason else empty end) ] | first) as $main
+  | if .metadata.deletionTimestamp then "Terminating"
+    else ($init // $main // .status.reason // $phase) end;
 
 def fmt_cpu_m: "\(.)m";
 def fmt_mem_mi: "\((./1048576)|floor)Mi";
+def fmt_cpu_m_opt: if . == null then "-" else fmt_cpu_m end;
+def fmt_mem_mi_opt: if . == null then "-" else fmt_mem_mi end;
 '
 
 echo "### Per-container detail ###"
 jq -r "
 $JQ_CONV
-[\"NAMESPACE\",\"PODNAME\",\"CONTAINER\",\"NODE\",\"CPU_REQ\",\"CPU_LIM\",\"MEM_REQ\",\"MEM_LIM\"],
+[\"NAMESPACE\",\"PODNAME\",\"CONTAINER\",\"NODE\",\"STATUS\",\"CPU_REQ\",\"CPU_LIM\",\"MEM_REQ\",\"MEM_LIM\"],
 ((if .kind == \"List\" or .kind == \"PodList\" then .items else [.] end)[]
   | .metadata.namespace as \$ns
   | .metadata.name as \$pod
   | .spec.nodeName as \$node
+  | pod_status as \$status
   | .spec.containers[]
-  | [\$ns, \$pod, .name, (\$node // \"-\"),
+  | [\$ns, \$pod, .name, (\$node // \"-\"), \$status,
      (.resources.requests.cpu // \"-\"),
      (.resources.limits.cpu // \"-\"),
      (.resources.requests.memory // \"-\"),
      (.resources.limits.memory // \"-\")]
-) | @tsv" "$TMPDIR/pods.json" | print_table "5,6,7,8"
+) | @tsv" "$TMPDIR/pods.json" | print_table "6,7,8,9"
 
 
 echo
@@ -147,6 +178,7 @@ TAINT_EXCLUDE_REGEX='kubernetes\.io'
 LABEL_EXCLUDE_REGEX='kubernetes\.io'
 
 jq -r --slurpfile nodes "$TMPDIR/nodes.json" \
+      --slurpfile usage "$TMPDIR/nodeusage.json" \
       --arg taint_exclude "$TAINT_EXCLUDE_REGEX" \
       --arg label_exclude "$LABEL_EXCLUDE_REGEX" "
 $JQ_CONV
@@ -181,6 +213,13 @@ def fmt_labels:
       labels:    (.metadata.labels // {} | fmt_labels)
     }
   }) | from_entries) as \$nodemap
+| (\$usage[0].items | map({
+    key: .metadata.name,
+    value: {
+      use_cpu: (.usage.cpu | cpu_to_m),
+      use_mem: (.usage.memory | mem_to_b)
+    }
+  }) | from_entries) as \$usemap
 | [(if .kind == \"List\" or .kind == \"PodList\" then .items else [.] end)[]
     | .metadata.name as \$pod
     | (.metadata.namespace // \"default\") as \$ns
@@ -204,6 +243,8 @@ def fmt_labels:
       cpu_lim: (map(.cpu_lim) | add),
       mem_req: (map(.mem_req) | add),
       mem_lim: (map(.mem_lim) | add),
+      use_cpu: (\$usemap[.[0].node].use_cpu),
+      use_mem: (\$usemap[.[0].node].use_mem),
       alloc_cpu: (\$nodemap[.[0].node].alloc_cpu // 0),
       alloc_mem: (\$nodemap[.[0].node].alloc_mem // 0),
       cap_cpu:   (\$nodemap[.[0].node].cap_cpu // 0),
@@ -215,22 +256,23 @@ def fmt_labels:
                then (map(.ns + \"/\" + .pod) | unique | join(\",\"))
                else (\$nodemap[.[0].node].labels // \"-\") end)
     })
-  | ([\"NODE\",\"PODS\",\"CONTAINERS\",\"CPU_REQ\",\"CPU_LIM\",\"MEM_REQ\",\"MEM_LIM\",\"ALLOC_CPU\",\"ALLOC_MEM\",\"CAP_CPU\",\"CAP_MEM\",\"TAINTS\",\"LABELS\"]),
+  | ([\"NODE\",\"PODS\",\"CONTAINERS\",\"CPU_REQ\",\"CPU_LIM\",\"CPU_USE\",\"MEM_REQ\",\"MEM_LIM\",\"MEM_USE\",\"ALLOC_CPU\",\"ALLOC_MEM\",\"CAP_CPU\",\"CAP_MEM\",\"TAINTS\",\"LABELS\"]),
     (.[] | [.node, (.pods|tostring), (.containers|tostring),
-            (.cpu_req|fmt_cpu_m), (.cpu_lim|fmt_cpu_m),
-            (.mem_req|fmt_mem_mi), (.mem_lim|fmt_mem_mi),
+            (.cpu_req|fmt_cpu_m), (.cpu_lim|fmt_cpu_m), (.use_cpu|fmt_cpu_m_opt),
+            (.mem_req|fmt_mem_mi), (.mem_lim|fmt_mem_mi), (.use_mem|fmt_mem_mi_opt),
             (.alloc_cpu|fmt_cpu_m), (.alloc_mem|fmt_mem_mi),
             (.cap_cpu|fmt_cpu_m), (.cap_mem|fmt_mem_mi),
             .taints, .labels])
-  | @tsv" "$TMPDIR/pods.json" | print_table "2,3,4,5,6,7,8,9,10,11" |
+  | @tsv" "$TMPDIR/pods.json" | print_table "2,3,4,5,6,7,8,9,10,11,12,13" |
       sed -E '
-/^PendingPods/ s/^(PendingPods(\s+\S+){6}\s+)(\S+\s+){5}/\1/
+/^PendingPods/ s/^(PendingPods(\s+\S+){8}\s+)(\S+\s+){5}/\1/
 s/ +$//
 '
 
 echo
 echo "### Cluster total ###"
-jq -r --slurpfile nodes "$TMPDIR/nodes.json" "
+jq -r --slurpfile nodes "$TMPDIR/nodes.json" \
+      --slurpfile usage "$TMPDIR/nodeusage.json" "
 $JQ_CONV
 ([\$nodes[0].items[] | {
     alloc_cpu: (.status.allocatable.cpu | cpu_to_m),
@@ -255,18 +297,20 @@ $JQ_CONV
     cpu_lim: (\$c | map(.cpu_lim) | add),
     mem_req: (\$c | map(.mem_req) | add),
     mem_lim: (\$c | map(.mem_lim) | add),
+    use_cpu: (\$usage[0].items | map(.usage.cpu | cpu_to_m) | add),
+    use_mem: (\$usage[0].items | map(.usage.memory | mem_to_b) | add),
     alloc_cpu: (\$nodetotals | map(.alloc_cpu) | add),
     alloc_mem: (\$nodetotals | map(.alloc_mem) | add),
     cap_cpu:   (\$nodetotals | map(.cap_cpu) | add),
     cap_mem:   (\$nodetotals | map(.cap_mem) | add)
   }
-| ([\"PODS\",\"CONTAINERS\",\"CPU_REQ\",\"CPU_LIM\",\"MEM_REQ\",\"MEM_LIM\",\"ALLOC_CPU\",\"ALLOC_MEM\",\"CAP_CPU\",\"CAP_MEM\"]),
+| ([\"PODS\",\"CONTAINERS\",\"CPU_REQ\",\"CPU_LIM\",\"CPU_USE\",\"MEM_REQ\",\"MEM_LIM\",\"MEM_USE\",\"ALLOC_CPU\",\"ALLOC_MEM\",\"CAP_CPU\",\"CAP_MEM\"]),
   ([(.pods|tostring), (.containers|tostring),
-    (.cpu_req|fmt_cpu_m), (.cpu_lim|fmt_cpu_m),
-    (.mem_req|fmt_mem_mi), (.mem_lim|fmt_mem_mi),
+    (.cpu_req|fmt_cpu_m), (.cpu_lim|fmt_cpu_m), (.use_cpu|fmt_cpu_m_opt),
+    (.mem_req|fmt_mem_mi), (.mem_lim|fmt_mem_mi), (.use_mem|fmt_mem_mi_opt),
     (.alloc_cpu|fmt_cpu_m), (.alloc_mem|fmt_mem_mi),
     (.cap_cpu|fmt_cpu_m), (.cap_mem|fmt_mem_mi)])
-| @tsv" "$TMPDIR/pods.json" | print_table "1,2,3,4,5,6,7,8,9,10"
+| @tsv" "$TMPDIR/pods.json" | print_table "1,2,3,4,5,6,7,8,9,10,11,12"
 
 
 
