@@ -8,7 +8,8 @@ export PATH=/usr/local/sbin:/sbin:/usr/local/bin:/bin:/usr/sbin:/usr/bin:~/bin
 export PS4='+ ${BASH_SOURCE:-}:${LINENO:-}:${FUNCNAME[0]:-}: ';
 
 if xrandr | grep -qE "^eDP"; then
-    xrandr | grep -E "^(DisplayPort|DP|HDMI).* connected" | awk '{ print $1 }' | xargs -rtI@ xrandr --output @ --off
+    xrandr | grep -E "^(DisplayPort|DP|HDMI).* connected" | awk '{ print $1 }' | xargs -rtI@ xrandr --output @ --off || true
+    run-parts ~/.config/autorandr/postswitch.d/
 else
     >&2 echo "FATAL: can't find a display matching eDP, so not doing anything"
     exit 1

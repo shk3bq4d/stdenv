@@ -143,6 +143,8 @@ kubectl explain pods.spec
 kubectl explain pods.spec.containers
 kubectl explain pods.spec.containers.workingDir
 
+kubectl get --raw /apis/metrics.k8s.io/v1beta1/pods
+
 NODE=mynodename; k get --raw "/api/v1/nodes/${NODE}/proxy/configz" | jq . # kubelet config, imageGCHighThresholdPercent, imageGCLowThresholdPercent, imagefs.available
 NODE=mynodename; k get --raw "/api/v1/nodes/${NODE}/proxy/configz" | jq . | grep -C5 -iE 'imageGCHighThresholdPercent|imageGCLowThresholdPercent|imagefs.available'
 {
