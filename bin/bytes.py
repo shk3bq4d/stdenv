@@ -40,7 +40,7 @@ def do(bip):
         if w < 0:
             w = len(formatted)
         u = units[k]
-        if re.match('.*\.0$', formatted):
+        if re.match(r'.*\.0$', formatted):
             formatted = re.sub(r'\.0$', '', formatted)
             v = w
             u = '  ' + u

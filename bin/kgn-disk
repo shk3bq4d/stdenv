@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# ex: set filetype=sh fenc=utf-8 expandtab ts=4 sw=4 :
+##
+##Usage:  __SCRIPT__ [NODE [TOP]]
+##shows what uses ephemeral storage (local disk) on kubernetes nodes
+##    NODE: node name, or any unique part of it (an exact name always wins).
+##          Without NODE, one summary line per node, fullest disk first.
+##    TOP:  number of pods to list, largest first (default: 20)
+##
+##Data comes from the kubelet stats API (needs RBAC on nodes/proxy) and jq.
+##Space used outside running pods (images, logs of dead containers, system
+##files) only shows up in the node totals.
+##
+## Author: Jeff Malone, 15 Dec 2026
+##
+
+set -Eeuo pipefail
+shopt -s inherit_errexit
+umask 027
+export PATH=/usr/local/sbin:/sbin:/usr/local/bin:/bin:/usr/sbin:/usr/bin:~/bin
+export PS4='+ ${BASH_SOURCE:-}:${LINENO:-}:${FUNCNAME[0]:-}: ';
+
+usage() {
+    sed -n 's/^##//p' "$0" | sed "s/__SCRIPT__/${0##*/}/"
+    exit "${1:-0}"
+}
+
+[[ ${1:-} == -h || ${1:-} == --help ]] && usage
+(( $# <= 2 )) || usage 1
+top=${2:-20}
+[[ $top =~ ^[0-9]+$ ]] || usage 1
+command -v jq > /dev/null || { echo "jq is required" >&2; exit 1; }
+
+# Shared by the jq programs below
+# shellcheck disable=SC2016
+JQ_DEFS='
+    def human:
+        if . == null then "-"
+        else reduce range(0; 4) as $_ ({v: ., u: 0};
+                 if .v >= 1024 then {v: (.v / 1024), u: (.u + 1)} else . end)
+             | "\(.v * 10 | round / 10)\(["B", "Ki", "Mi", "Gi", "Ti"][.u])"
+        end;
+    def pct: .usedBytes * 100 / .capacityBytes | floor;
+    def fs($name):
+        "\($name)\tused \(.usedBytes | human) of \(.capacityBytes | human)"
+        + " (\(pct)%)"
+        + ", available \(.availableBytes | human)";
+    def eph: .["ephemeral-storage"].usedBytes // 0;
+    def podsum: [.pods[] | eph] | add // 0;
+'
+
+stats() {
+    kubectl get --raw "/api/v1/nodes/$1/proxy/stats/summary"
+}
+
+# Prints the node whose name equals $1, or else the only one containing it
+resolve_node() {
+    local -a nodes matches=()
+    local n
+    mapfile -t nodes < <(kubectl get nodes -o name | sed 's|^node/||')
+    for n in "${nodes[@]}"; do
+        if [[ $n == "$1" ]]; then
+            echo "$n"
+            return
+        fi
+        [[ $n == *"$1"* ]] && matches+=("$n")
+    done
+    case ${#matches[@]} in
+        1) echo "${matches[0]}" ;;
+        0) echo "no node matches '$1'" >&2; return 1 ;;
+        *) echo "'$1' matches several nodes:" >&2
+           printf '  %s\n' "${matches[@]}" >&2
+           return 1 ;;
+    esac
+}
+
+all_nodes() {
+    local n summary
+    {
+        printf '%s\t' NODE NODEFS-USED CAPACITY USE% AVAILABLE RUNNING-PODS NOT-IN-PODS
+        echo IMAGEFS-USED
+        for n in $(kubectl get nodes -o name | sed 's|^node/||'); do
+            if ! summary=$(stats "$n" 2> /dev/null); then
+                printf '%s\tunreachable\n' "$n"
+                continue
+            fi
+            # shellcheck disable=SC2016
+            jq -r "$JQ_DEFS"'
+                .node.fs as $fs
+                | [.node.nodeName,
+                   ($fs.usedBytes | human),
+                   ($fs.capacityBytes | human),
+                   "\($fs | pct)%",
+                   ($fs.availableBytes | human),
+                   (podsum | human),
+                   ($fs.usedBytes - podsum | human),
+                   (.node.runtime.imageFs.usedBytes | human)]
+                | join("\t")
+            ' <<< "$summary"
+        done | sort -t $'\t' -k4,4nr
+    } | column -t -s $'\t'
+}
+
+one_node() {
+    local summary
+    summary=$(stats "$1")
+
+    # shellcheck disable=SC2016
+    jq -r "$JQ_DEFS"'
+        podsum as $pods
+        | "Node \(.node.nodeName)",
+          (.node.fs | fs("  nodefs")),
+          (.node.runtime.imageFs // empty | fs("  imagefs")),
+          "  running pods\t\($pods | human) in \(.pods | length) pods",
+          "  not in pods\t\(.node.fs.usedBytes - $pods | human) of nodefs (images if same disk, dead containers, logs, system)"
+    ' <<< "$summary" | column -t -s $'\t'
+
+    echo
+    echo "Top $top pods by ephemeral storage"
+    # shellcheck disable=SC2016
+    jq -r --argjson top "$top" "$JQ_DEFS"'
+        (["  TOTAL", "ROOTFS", "LOGS", "VOLUMES", "NAMESPACE", "POD"] | join("\t")),
+        (.pods | sort_by(-eph) | .[:$top][]
+         | ["  \(eph | human)",
+            ([.containers[]?.rootfs.usedBytes // 0] | add // 0 | human),
+            ([.containers[]?.logs.usedBytes // 0] | add // 0 | human),
+            # local volumes only: emptyDir, configmaps, secrets (PVCs are not ephemeral)
+            ([.volume[]? | select(.pvcRef == null) | .usedBytes // 0] | add // 0 | human),
+            .podRef.namespace,
+            .podRef.name]
+         | join("\t"))
+    ' <<< "$summary" | column -t -s $'\t'
+}
+
+if (( $# == 0 )); then
+    all_nodes
+else
+    node=$(resolve_node "$1")
+    one_node "$node"
+fi

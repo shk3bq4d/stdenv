@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# ex: set filetype=sh fenc=utf-8 expandtab ts=4 sw=4 :
+
+set -Eeuo pipefail
+shopt -s inherit_errexit
+umask 027
+export PATH=/usr/local/sbin:/sbin:/usr/local/bin:/bin:/usr/sbin:/usr/bin:~/bin
+export PS4='+ ${BASH_SOURCE:-}:${LINENO:-}:${FUNCNAME[0]:-}: ';
+
+# Usage: kgp-unhealthy [NAMESPACE...]
+# Lists pods that are neither Completed nor Running with all containers ready.
+# Without arguments, all namespaces are searched.
+
+# For every listed pod, also shows why it is in that state: pod reason/message,
+# scheduling failures, per-container state and last termination, recent warning
+# events, and the last LOG_LINES (default 5, 0 disables) lines of logs.
+
+LOG_LINES=${LOG_LINES:-5}
+
+# Rendered for each container status
+CONTAINER_TEMPLATE='
+{{- with .state.waiting}} waiting: {{.reason}}{{with .message}} - {{.}}{{end}}{{end}}
+{{- with .state.terminated}} terminated: {{.reason}} (exit {{.exitCode}}){{with .message}} - {{.}}{{end}}{{end}}
+{{- with .state.running}} running, not ready{{end}}
+{{- with .lastState.terminated}}{{"\n"}}    last termination: {{.reason}} (exit {{.exitCode}}) at {{.finishedAt}}{{end}}{{"\n"}}'
+
+POD_TEMPLATE='
+{{- with .status.reason}}  reason: {{.}}{{"\n"}}{{end}}
+{{- with .status.message}}  message: {{.}}{{"\n"}}{{end}}
+{{- range .status.conditions}}{{if and (eq .type "PodScheduled") (ne .status "True")}}  not scheduled: {{.message}}{{"\n"}}{{end}}{{end}}
+{{- range .status.initContainerStatuses}}{{if not .ready}}  init container {{.name}}:'"$CONTAINER_TEMPLATE"'{{end}}{{end}}
+{{- range .status.containerStatuses}}{{if not .ready}}  container {{.name}}:'"$CONTAINER_TEMPLATE"'{{end}}{{end}}'
+
+EVENT_TEMPLATE='{{range .items}}  event: {{.reason}}{{with .count}} (x{{.}}){{end}} - {{.message}}{{"\n"}}{{end}}'
+
+filter() {
+    # $1: index of the READY column (STATUS follows it)
+    awk -v r="$1" '
+        NR == 1 { print; next }
+        {
+            split($r, ready, "/")
+            status = $(r + 1)
+            if (status == "Completed") next
+            if (status == "Running" && ready[1] == ready[2]) next
+            print
+        }'
+}
+
+details() {
+    local ns=$1 pod=$2
+    printf '\n\n%s\n' "$ns/$pod"
+    # The pod may have disappeared since it was listed
+    kubectl get pod --namespace "$ns" "$pod" -o go-template="$POD_TEMPLATE" 2>/dev/null || return 0
+    kubectl get events --namespace "$ns" \
+        --field-selector "involvedObject.kind=Pod,involvedObject.name=$pod,type=Warning" \
+        -o go-template="$EVENT_TEMPLATE" 2>/dev/null | tail -n 5 || true
+    if (( LOG_LINES > 0 )); then
+        kubectl logs --namespace "$ns" "$pod" --all-containers --prefix --tail "$LOG_LINES" 2>/dev/null \
+            | sed 's/^/  log: /' || true
+    fi
+}
+
+# $1: namespace, or empty for all namespaces
+show() {
+    local table
+    if [[ -z $1 ]]; then
+        table=$(kubectl get pods --all-namespaces | filter 3)
+    else
+        table=$(kubectl get pods --namespace "$1" | filter 2)
+    fi
+    [[ -n $table ]] || return 0
+    printf '%s\n' "$table"
+    tail -n +2 <<< "$table" | while read -r a b _; do
+        if [[ -z $1 ]]; then
+            details "$a" "$b"
+        else
+            details "$1" "$a"
+        fi
+    done
+}
+
+if (( $# == 0 )); then
+    show ''
+else
+    for ns in "$@"; do
+        show "$ns"
+    done
+fi
