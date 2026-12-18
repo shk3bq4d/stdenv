@@ -2473,3 +2473,21 @@ occ app_api:app:list      # actual ExApps and which daemon each one uses
 occ app:disable app_api
 ExApps:
 sudo docker exec -u www-data -it nextcloud php occ app:list --output=json
+
+# impersonate problems 2026.12.16
+
+## impersonate not working
+https://github.com/nextcloud/impersonate/issues/824
+https://github.com/nextcloud/server/issues/67924
+```sh
+sed -i 's/if (\$previousUserId !== null && \$previousUserId !== \$newUserId) {/if ($previousUserId !== null \&\& $previousUserId !== $newUserId \&\& $this->getImpersonatingUserID() === null) {/' /var/www/html/lib/private/User/Session.php
+sed -n '163 p' /var/www/html/lib/private/User/Session.php
+```
+
+docker exec -it nextcloud sed -i 's/if (\$previousUserId !== null && \$previousUserId !== \$newUserId) {/if ($previousUserId !== null \&\& $previousUserId !== $newUserId \&\& $this->getImpersonatingUserID() === null) {/' /var/www/html/lib/private/User/Session.php
+
+## impersonate buttons shown behind interface
+https://github.com/nextcloud/impersonate/issues/784
+```sh
+docker exec -it nextcloud sed -i -e '/Util::addStyle(Application::APP_ID, .impersonate-accountAction.);/d' -e 's/^\(.*\)Util::addScript\((Application::APP_ID, .impersonate-accountAction.);\)/&\n\1Util::addStyle\2/' /var/www/html/custom_apps/impersonate/lib/Listener/BeforeTemplateRenderedListener.php
+```
