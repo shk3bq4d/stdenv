@@ -11,5 +11,6 @@ f=$(current-resolution.sh)
 
 case $f in \
 8000x2160) echo 5120x2160;;
+6320x1800) echo 3440x1440;; # + 2880x1800
 *) echo $f;;
 esac

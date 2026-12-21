@@ -2196,6 +2196,8 @@ loop: "{{ users | subelements('authorized') }}"
 {{ 101 | random(start=1, step=10) }}
 "{{ 60 | random(seed=inventory_hostname) }} * * * * root /script/from/cron"
 minute:  "{{ 60 | random(seed=inventory_hostname + 'nextcloud-upload-file') }}"
+hour:   &hour   "{{ lookup('pipe', 'date -ud +2min +%-H') }}"
+minute: &minute "{{ lookup('pipe', 'date -ud +2min +%-M') }}"
 {{ ['a','b','c'] | shuffle }} # randomize list
 {{ ['a','b','c'] | shuffle }} # randomize list
 {{ ['a','b','c'] | shuffle(seed=inventory_hostname) }} # randomize list

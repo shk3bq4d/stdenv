@@ -1,3 +1,8 @@
+# CVE-2026-145930 dirty wrap
+https://security-tracker.debian.org/tracker/CVE-2026-145930
+trixie (security)	6.12.122-1	fixed
+echo “install tls /bin/false” | sudo tee /etc/modprobe.d/dirtywrap.conf
+
 # CVE-2026-114938 Java4Shell
 
 # CVE-2026-109618 PHP2Shell PHP 9.2

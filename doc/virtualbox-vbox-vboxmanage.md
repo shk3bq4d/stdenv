@@ -9,13 +9,20 @@ vboxmanage modifyvm kubuntu1404base --memory 1024
 vboxmanage guestproperty get xpbase vrdeport       # rdp
 vboxmanage guestproperty set xptest vrdeport 6040       # rdp
 vboxmanage guestproperty set xptest vrdeport 6040       # rdp
-vboxmanage modifyvm "xp1 Clone" --vrde on       # rdp
-vboxmanage modifyvm "xp1 Clone" --vrdeport 6040       # rdp
-vboxmanage modifyvm "xp1 Clone" --vrdeaddress 0.0.0.0                   # rdp
-vboxmanage modifyvm "xp1 Clone" --vrdeproperty VNCPassword=secret       # rdp
-vboxmanage startvm "xp1 Clone" --type headless       # rdp
-vboxmanage controlvm "xp1 Clone" acpipowerbutton # poweroff shutdown turn off stop
-vboxmanage controlvm "xp1 Clone" poweroff        # noacpi poweroff shutdown turn off stop
+i="xp1 Clone"
+vboxmanage modifyvm "$i" --vrde on       # rdp
+vboxmanage modifyvm "$i" --vrdeport 6040       # rdp
+vboxmanage modifyvm "$i" --vrdeaddress 0.0.0.0                   # rdp
+vboxmanage modifyvm "$i" --vrdeproperty VNCPassword=secret       # rdp
+vboxmanage startvm "$i" --type headless       # rdp
+vboxmanage controlvm "$i" acpipowerbutton # poweroff shutdown turn off stop
+vboxmanage controlvm "$i" poweroff        # noacpi poweroff shutdown turn off stop
+sudo apt install freerdp3-x11
+xfreerdp3 /v:$HYPHOST:6040 /p:secret /d:
+xfreerdp3 /v:$HYPHOST:6040 /p:secret /d: /smart-sizing /size:3200x1200
+    /size: <width>x<height> or <percent>%[wh]
+                                      Screen size
+    /smart-sizing[: <width>x<height>] Scale remote desktop to window size
 vboxmanage discardstate projectlibre
 vboxmanage showvminfo
 vboxmanage showvminfo minikube G ssh
